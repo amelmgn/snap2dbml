@@ -485,11 +485,12 @@ This produces exactly **one commit** regardless of how many files are added, upd
 `runSync(target)` orchestrates one sync cycle:
 1. Fetch snapshot from Directus (with Bearer auth, 30 s timeout)
 2. Convert via `buildConversionArtifacts` (DBML + optional Markdown)
-3. List existing `(schema|description)_<timestamp>.(dbml|md)` files in `schemaDir` (matches both current `YYYYMMDD_HHMMSS` and legacy `YYMMDD_HHMMSS` formats; new files use the target `timezone`, defaulting to UTC, and match the commit message)
-4. Build change list: new `snapshot.json` + new schema files + deletions of old schema files (paths about to be written are excluded from deletions, so a rerun within the same second cannot produce duplicate tree paths)
-5. Call `createSingleCommit` — one commit, one push
-6. On success, send Telegram notification when `notifyOn` is `success` or `always`. A successful no-change run (`committed: false`) is still a success and is notified.
-7. On failure, send Telegram notification when `notifyOn` is `failure` or `always`, then rethrow the original sync error.
+3. List every `.dbml` and `.md` file in `schemaDir` at the pinned branch HEAD (new files are named `(schema|description)_YYYYMMDD_HHMMSS` in the target `timezone`, defaulting to UTC, and match the commit message)
+4. Skip the commit when the branch is already in sync: the directory listing of `snapshotPath` reports the same Git blob SHA as the new `snapshot.json`, and the blob SHAs of the existing `.dbml`/`.md` files equal, as a multiset, those of the new artifacts. Blob SHAs are computed locally with `gitBlobSha` (`sha1("blob <bytes>\0" + content)`), so no file content is downloaded. Artifact names embed the run time and cannot be compared, so content is the only stable identity; this relies on DBML and Markdown output being deterministic (`generatedAt` stays in metadata and never reaches the output). The run returns `committed: false`.
+5. Build change list: new `snapshot.json` + new schema files + deletions of old schema files (paths about to be written are excluded from deletions, so a rerun within the same second cannot produce duplicate tree paths)
+6. Call `createSingleCommit` — one commit, one push
+7. On success, send Telegram notification when `notifyOn` is `success` or `always`. A successful no-change run (`committed: false`) is still a success and is notified.
+8. On failure, send Telegram notification when `notifyOn` is `failure` or `always`, then rethrow the original sync error.
 
 Telegram delivery is non-fatal: transport and non-2xx errors are logged without changing the sync outcome. Failure messages contain a bounded error reason and do not include credentials or snapshot payloads. The internal `src/telegram.ts` module owns default templates, placeholder rendering, delivery, and notification-policy matching.
 

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 const GITHUB_API = 'https://api.github.com';
 const FETCH_TIMEOUT_MS = 30_000;
 
@@ -12,6 +14,25 @@ export interface GitHubRepo {
   repo: string;
   branch: string;
   token: string;
+}
+
+export interface DirectoryEntry {
+  name: string;
+  path: string;
+  type: string;
+  /** Git object SHA; for files, the blob SHA of their content */
+  sha: string;
+}
+
+/**
+ * Compute the Git blob SHA-1 of UTF-8 content, as `git hash-object` does.
+ * Lets callers compare local content with repository files without downloading them.
+ */
+export function gitBlobSha(content: string): string {
+  return createHash('sha1')
+    .update(`blob ${Buffer.byteLength(content, 'utf-8')}\0`)
+    .update(content, 'utf-8')
+    .digest('hex');
 }
 
 export interface FileChange {
@@ -63,9 +84,9 @@ export async function listDirectory(
   repo: GitHubRepo,
   path: string,
   ref: string = repo.branch,
-): Promise<Array<{ name: string; path: string; type: string }>> {
+): Promise<DirectoryEntry[]> {
   try {
-    return await ghFetch<Array<{ name: string; path: string; type: string }>>(
+    return await ghFetch<DirectoryEntry[]>(
       repo.token,
       `/repos/${repo.owner}/${repo.repo}/contents/${path}?ref=${encodeURIComponent(ref)}`,
     );

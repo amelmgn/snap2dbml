@@ -1,11 +1,13 @@
+import { posix } from 'node:path';
 import { buildConversionArtifacts } from './conversion.js';
 import {
   createSingleCommit,
   getBranchHead,
   GitHubApiError,
+  gitBlobSha,
   listDirectory,
 } from './github-client.js';
-import type { FileChange, GitHubRepo } from './github-client.js';
+import type { DirectoryEntry, FileChange, GitHubRepo } from './github-client.js';
 import { createLogger } from './logger.js';
 import type { Logger } from './logger.js';
 import { resolveGitHubRepository } from './sync-config.js';
@@ -77,6 +79,33 @@ async function fetchDirectusSnapshot(url: string, bearerToken: string): Promise<
   return response.json() as Promise<DirectusSnapshot>;
 }
 
+function isManagedArtifact(entry: DirectoryEntry): boolean {
+  return entry.type === 'file' && /\.(?:dbml|md)$/i.test(entry.name);
+}
+
+function sameMultiset(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  const sortedB = [...b].sort();
+  return [...a].sort().every((value, i) => value === sortedB[i]);
+}
+
+/**
+ * True when the branch already holds this exact snapshot and exactly this set
+ * of DBML/Markdown artifacts. Artifact filenames carry a timestamp, so they are
+ * compared by content (Git blob SHA) rather than by path; otherwise every run
+ * would commit renamed copies of unchanged files.
+ */
+function isAlreadySynced(
+  snapshotSha: string,
+  artifactShas: string[],
+  snapshotEntry: DirectoryEntry | undefined,
+  artifactEntries: DirectoryEntry[],
+): boolean {
+  return snapshotEntry?.type === 'file'
+    && snapshotEntry.sha === snapshotSha
+    && sameMultiset(artifactEntries.map(e => e.sha), artifactShas);
+}
+
 function formatFailureReason(err: unknown, target: SyncTarget): string {
   let message = err instanceof Error ? err.message : String(err);
   const secrets = [
@@ -123,16 +152,22 @@ async function performSync(
   const now = new Date();
   const ts = formatTimestamp(now, timezone);
 
-  const newFiles: FileChange[] = [
-    { path: github.snapshotPath, content: snapshotJson },
+  const artifactFiles: Array<{ path: string; content: string }> = [
     { path: `${github.schemaDir}/schema_${ts}.dbml`, content: result.dbml },
     ...(generateMarkdown && result.markdown
       ? [{ path: `${github.schemaDir}/description_${ts}.md`, content: result.markdown }]
       : []),
   ];
+  const newFiles: FileChange[] = [
+    { path: github.snapshotPath, content: snapshotJson },
+    ...artifactFiles,
+  ];
 
   const newPaths = new Set(newFiles.map(f => f.path));
   const commitMessage = `Snapshot updated at ${formatCommitTime(now, timezone)}`;
+  const snapshotSha = gitBlobSha(snapshotJson);
+  const artifactShas = artifactFiles.map(f => gitBlobSha(f.content));
+  const snapshotDir = posix.dirname(github.snapshotPath);
 
   let committed = false;
   for (let attempt = 1; attempt <= MAX_COMMIT_ATTEMPTS; attempt++) {
@@ -141,9 +176,17 @@ async function performSync(
     const parentSha = await getBranchHead(repo);
     logger.debug('Listing existing schema files', { schemaDir: github.schemaDir });
     const existingEntries = await listDirectory(repo, github.schemaDir, parentSha);
-    const oldArtifactPaths = existingEntries
-      .filter(e => e.type === 'file' && /\.(?:dbml|md)$/i.test(e.name))
-      .map(e => e.path);
+    const artifactEntries = existingEntries.filter(isManagedArtifact);
+    const oldArtifactPaths = artifactEntries.map(e => e.path);
+
+    const snapshotDirEntries = snapshotDir === github.schemaDir
+      ? existingEntries
+      : await listDirectory(repo, snapshotDir === '.' ? '' : snapshotDir, parentSha);
+    const snapshotEntry = snapshotDirEntries.find(e => e.path === github.snapshotPath);
+    if (isAlreadySynced(snapshotSha, artifactShas, snapshotEntry, artifactEntries)) {
+      logger.info('Snapshot and schema files unchanged', { snapshotPath: github.snapshotPath });
+      break;
+    }
 
     // schemaDir is the managed artifact directory: after every successful run it
     // contains only the DBML/Markdown files produced by this run.

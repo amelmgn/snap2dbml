@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildConversionArtifacts } from '../../src/conversion.js';
+import { gitBlobSha } from '../../src/github-client.js';
+import type { DirectoryEntry } from '../../src/github-client.js';
 import { runSync } from '../../src/syncer.js';
 import { captureLogger } from '../helpers/capture-logger.js';
 import type { SyncTarget } from '../../src/sync-config.js';
@@ -30,6 +33,53 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+// Blob SHAs of what a sync of the fixture writes; the branch "already holds" these
+const artifacts = buildConversionArtifacts(snapshot, { suppressWarnings: true }, true);
+const syncedShas = {
+  snapshot: gitBlobSha(JSON.stringify(snapshot, null, 2)),
+  dbml: gitBlobSha(artifacts.dbml),
+  markdown: gitBlobSha(artifacts.markdown as string),
+};
+
+function fileEntry(path: string, sha: string): DirectoryEntry {
+  return { name: path.slice(path.lastIndexOf('/') + 1), path, type: 'file', sha };
+}
+
+const syncedSnapshotEntries = [
+  fileEntry('Directus/snapshot/snapshot.json', syncedShas.snapshot),
+];
+const syncedSchemaEntries = [
+  fileEntry('Directus/schema/schema_20261130_000002.dbml', syncedShas.dbml),
+  fileEntry('Directus/schema/description_20261130_000002.md', syncedShas.markdown),
+  fileEntry('Directus/schema/README.txt', 'unrelated-file'),
+];
+
+/** Mocks Directus, GitHub, and Telegram; records every request. */
+function stubSyncFetch(
+  snapshotEntries: DirectoryEntry[],
+  schemaEntries: DirectoryEntry[],
+): Array<{ url: string; method: string; body?: string }> {
+  const requests: Array<{ url: string; method: string; body?: string }> = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    requests.push({ url, method, body: init?.body ? String(init.body) : undefined });
+
+    if (url === target.directus.snapshotUrl) return jsonResponse(snapshot);
+    if (url.endsWith('/git/ref/heads/main')) return jsonResponse({ object: { sha: 'head' } });
+    if (url.includes('/contents/Directus/snapshot?ref=head')) return jsonResponse(snapshotEntries);
+    if (url.includes('/contents/Directus/schema?ref=head')) return jsonResponse(schemaEntries);
+    if (url.endsWith('/git/commits/head')) return jsonResponse({ tree: { sha: 'base-tree' } });
+    if (url.endsWith('/git/blobs')) return jsonResponse({ sha: 'blob' });
+    if (url.endsWith('/git/trees')) return jsonResponse({ sha: 'new-tree' });
+    if (url.endsWith('/git/commits') && method === 'POST') return jsonResponse({ sha: 'commit' });
+    if (url.endsWith('/git/refs/heads/main') && method === 'PATCH') return jsonResponse({});
+    if (url.startsWith('https://api.telegram.org/')) return jsonResponse({ ok: true });
+    throw new Error(`Unexpected request: ${method} ${url}`);
+  }));
+  return requests;
+}
+
 describe('runSync', () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -55,6 +105,7 @@ describe('runSync', () => {
         headRead++;
         return jsonResponse({ object: { sha: headRead === 1 ? 'head-1' : 'head-2' } });
       }
+      if (url.includes('/contents/Directus/snapshot?ref=')) return jsonResponse([]);
       if (url.includes('/contents/Directus/schema?ref=head-1')) {
         return jsonResponse([
           { name: 'schema_yesterday.dbml', path: 'Directus/schema/schema_yesterday.dbml', type: 'file' },
@@ -131,6 +182,7 @@ describe('runSync', () => {
       if (url.endsWith('/git/ref/heads/main')) {
         return jsonResponse({ object: { sha: 'head' } });
       }
+      if (url.includes('/contents/Directus/snapshot?ref=head')) return jsonResponse([]);
       if (url.includes('/contents/Directus/schema?ref=head')) return jsonResponse([]);
       if (url.endsWith('/git/commits/head')) return jsonResponse({ tree: { sha: 'base-tree' } });
       if (url.endsWith('/git/blobs')) return jsonResponse({ sha: 'blob' });
@@ -164,6 +216,78 @@ describe('runSync', () => {
       chat_id: 'chat-id',
       text: 'No changes for test at 2026-07-30 00:00:02 UTC',
     });
+  });
+
+  it('skips the commit and notifies "no changes" when snapshot and schema files are unchanged', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-01T19:07:00Z'));
+    const requests = stubSyncFetch(syncedSnapshotEntries, syncedSchemaEntries);
+
+    const { logger, records } = captureLogger();
+    const { committed } = await runSync({
+      ...target,
+      timezone: 'Asia/Tashkent',
+      telegram: {
+        botToken: 'bot-token',
+        chatId: 'chat-id',
+        notifyOn: 'always',
+        messages: { success: 'Updated {{name}}', noChanges: 'No changes for {{name}} at {{time}}' },
+      },
+    }, logger);
+
+    expect(committed).toBe(false);
+    expect(requests.filter(r => r.method !== 'GET' && r.url.includes('api.github.com'))).toEqual([]);
+    const telegramRequest = requests.find(r => r.url.startsWith('https://api.telegram.org/'));
+    expect(JSON.parse(String(telegramRequest?.body))).toMatchObject({
+      text: 'No changes for test at 2026-12-02 00:07:00 Asia/Tashkent',
+    });
+    expect(records).toContainEqual(expect.objectContaining({
+      scope: 'sync:test',
+      msg: 'Snapshot and schema files unchanged',
+    }));
+    expect(records.some(r => r.msg === 'Committing file changes')).toBe(false);
+  });
+
+  it.each([
+    [
+      'the snapshot changed',
+      [fileEntry('Directus/snapshot/snapshot.json', 'older-snapshot')],
+      syncedSchemaEntries,
+    ],
+    [
+      'the snapshot file is missing',
+      [],
+      syncedSchemaEntries,
+    ],
+    [
+      'a schema file differs from the current conversion output',
+      syncedSnapshotEntries,
+      [
+        fileEntry('Directus/schema/schema_20261130_000002.dbml', 'older-dbml'),
+        fileEntry('Directus/schema/description_20261130_000002.md', syncedShas.markdown),
+      ],
+    ],
+    [
+      'the Markdown file is missing',
+      syncedSnapshotEntries,
+      [fileEntry('Directus/schema/schema_20261130_000002.dbml', syncedShas.dbml)],
+    ],
+    [
+      'a stale duplicate artifact remains',
+      syncedSnapshotEntries,
+      [
+        ...syncedSchemaEntries,
+        fileEntry('Directus/schema/schema_20261129_000002.dbml', syncedShas.dbml),
+      ],
+    ],
+  ])('commits when %s', async (_case, snapshotEntries, schemaEntries) => {
+    const requests = stubSyncFetch(snapshotEntries, schemaEntries);
+
+    const { committed } = await runSync(target, captureLogger().logger);
+
+    expect(committed).toBe(true);
+    expect(requests.some(r => r.url.endsWith('/git/trees') && r.method === 'POST')).toBe(true);
+    expect(requests.some(r => r.url.endsWith('/git/refs/heads/main') && r.method === 'PATCH')).toBe(true);
   });
 
   it.each(['failure', 'always'] as const)(
