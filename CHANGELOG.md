@@ -1,3 +1,11 @@
+## 3.2.0 [2026-12-01]
+
+Stopped creating a sync commit when the Directus schema has not changed. Generated artifact names embed the run time, so every run previously wrote a renamed `schema_*.dbml` and `description_*.md` and deleted the old pair. The resulting Git tree always differed from its parent, the identical-tree check almost never applied, and the `noChanges` Telegram notification was effectively unreachable. The first GitHub Actions runs against the relian repository showed this: a second run minutes after the first, with an identical snapshot, still produced a commit.
+
+Before committing, sync now compares Git blob SHAs at the pinned branch HEAD. When `snapshot.json` matches and the existing `.dbml` and `.md` files in `schemaDir` match the new conversion output exactly, the run succeeds with `committed: false`, logs `Snapshot and schema files unchanged`, and sends the `noChanges` notification. Blob SHAs come from the GitHub directory listings sync already performs and from a local `gitBlobSha` helper, so no file content is downloaded and the check adds at most one API request. Artifacts are compared by content rather than snapshot alone, so a snap2dbml upgrade that changes the generated DBML, toggled Markdown generation, or edited, missing, or leftover artifact files still produce a commit. Verified against relian: the SHAs computed for its current snapshot, DBML, and Markdown matched the committed files.
+
+Updated files: `package.json`, `package-lock.json`, `src/github-client.ts`, `src/syncer.ts`, `README.md`, `docs/tech-spec.md`, `tests/unit/github-client.test.ts`, `tests/unit/syncer.test.ts`.
+
 ## 3.1.0 [2026-12-01]
 
 Made `snap2dbml sync` usable as a standalone one-shot tool driven by an external trigger such as an IDE automation, a CI job, or system cron, so scheduled syncs no longer depend on a long-running server. The command already ran every target once and exited non-zero on failure; two pieces of server-oriented friction remained.

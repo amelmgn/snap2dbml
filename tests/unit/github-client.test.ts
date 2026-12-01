@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createSingleCommit } from '../../src/github-client.js';
+import { createSingleCommit, gitBlobSha } from '../../src/github-client.js';
 
 const repo = {
   owner: 'acme',
@@ -14,6 +14,15 @@ function jsonResponse(body: unknown, status = 200): Response {
     headers: { 'Content-Type': 'application/json' },
   });
 }
+
+describe('gitBlobSha', () => {
+  it('matches git hash-object for ASCII, empty, and multi-byte content', () => {
+    // Expected values from `printf ... | git hash-object --stdin`
+    expect(gitBlobSha('hello\n')).toBe('ce013625030ba8dba906f756967f9e9ca394464a');
+    expect(gitBlobSha('')).toBe('e69de29bb2d1d6434b8b29ae775ad8c2e48c5391');
+    expect(gitBlobSha('привет\n')).toBe('d0f56e135b2282bfdd87b1cae5d0238b6a193ab5');
+  });
+});
 
 describe('GitHub commit creation', () => {
   afterEach(() => vi.restoreAllMocks());

@@ -165,6 +165,8 @@ Each successful sync commit contains:
 - a matching `description_YYYYMMDD_HHMMSS.md` when Markdown generation is enabled;
 - deletion of previous `.dbml` and `.md` artifacts from the managed `schemaDir`.
 
+A run creates no commit when the branch already holds the same `snapshot.json` and exactly one DBML and, when enabled, one Markdown file whose content matches the new conversion output. Artifact filenames contain the run time, so they are compared by content, not by name. The run then succeeds with `committed: false` and sends the `noChanges` notification. Any difference still produces a full commit: a changed snapshot, an edited, missing, or extra artifact, toggled Markdown generation, or a snap2dbml upgrade that changes the generated output.
+
 The directory listing and commit use the same branch revision. If another scheduler updates the branch concurrently, sync reads the new HEAD and retries. Identical Git trees are not committed. With the default `telegram.notifyOn: "success"`, both committed and no-change runs produce a success notification.
 
 Scheduling uses [croner](https://github.com/hexagon/croner). Cron expressions support values, ranges (`1-5`), wildcards (`*`), lists (`1,3,5`), steps (`*/15`, `8-17/2`), day and month names (`MON-FRI`, `JAN`), and the `L` (last), `W` (nearest weekday), and `#` (nth weekday) modifiers. All five fields are evaluated; `7` is accepted as Sunday.
