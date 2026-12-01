@@ -89,6 +89,45 @@ describe('schedule validation at config load', () => {
     expect(() => loadSyncConfig(path)).toThrow(/syncs\[0\]\.schedule is invalid/);
   });
 
+  it('requires schedule by default', () => {
+    const { schedule: _schedule, ...withoutSchedule } = validTarget;
+    const path = writeConfig(withoutSchedule);
+    expect(() => loadSyncConfig(path)).toThrow(
+      /syncs\[0\]\.schedule is required and must be a non-empty string/,
+    );
+    expect(() => loadSyncConfig(path, { requireSchedule: true })).toThrow(
+      /syncs\[0\]\.schedule is required/,
+    );
+  });
+
+  it('accepts a target without schedule when requireSchedule is false', () => {
+    const { schedule: _schedule, ...withoutSchedule } = validTarget;
+    const path = writeConfig({ ...withoutSchedule, timezone: 'Europe/Podgorica' });
+    const target = loadSyncConfig(path, { requireSchedule: false }).syncs[0];
+    expect(target.schedule).toBeUndefined();
+    expect(target.timezone).toBe('Europe/Podgorica');
+  });
+
+  it('still validates a provided schedule when requireSchedule is false', () => {
+    const invalid = writeConfig({ ...validTarget, schedule: '61 * * * *' });
+    expect(() => loadSyncConfig(invalid, { requireSchedule: false })).toThrow(
+      /syncs\[0\]\.schedule is invalid/,
+    );
+
+    const empty = writeConfig({ ...validTarget, schedule: '' });
+    expect(() => loadSyncConfig(empty, { requireSchedule: false })).toThrow(
+      /syncs\[0\]\.schedule is required and must be a non-empty string/,
+    );
+  });
+
+  it('validates the timezone of a target without schedule', () => {
+    const { schedule: _schedule, ...withoutSchedule } = validTarget;
+    const path = writeConfig({ ...withoutSchedule, timezone: 'Not/AZone' });
+    expect(() => loadSyncConfig(path, { requireSchedule: false })).toThrow(
+      /syncs\[0\]\.timezone is invalid/,
+    );
+  });
+
   it('rejects a non-string timezone', () => {
     const path = writeConfig({ ...validTarget, timezone: 42 });
     expect(() => loadSyncConfig(path)).toThrow(

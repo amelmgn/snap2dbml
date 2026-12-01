@@ -233,7 +233,7 @@ export function startServer(config: ServerConfig = {}): Server {
   const syncConfigPath = process.env.SYNC_CONFIG;
   if (syncConfigPath) {
     try {
-      const syncConfig = loadSyncConfig(syncConfigPath);
+      const syncConfig = loadSyncConfig(syncConfigPath, { requireSchedule: true });
       scheduler = new SyncScheduler(syncConfig.syncs, logger, registry);
     } catch (err) {
       logger.error('Failed to start scheduler', { err });

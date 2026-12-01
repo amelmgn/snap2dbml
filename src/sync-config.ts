@@ -87,8 +87,11 @@ export interface TelegramSyncConfig {
 
 export interface SyncTarget {
   name: string;
-  /** Cron expression, e.g. "0 0 * * 1-5". Supports the full croner syntax. */
-  schedule: string;
+  /**
+   * Cron expression, e.g. "0 0 * * 1-5". Supports the full croner syntax.
+   * Required by the scheduled service; optional for one-shot `snap2dbml sync` runs.
+   */
+  schedule?: string;
   /** IANA timezone for the schedule, generated filenames, and commit messages. Default: "UTC". */
   timezone?: string;
   directus: DirectusSyncConfig;
@@ -125,7 +128,18 @@ function interpolateConfig(value: unknown): unknown {
   return value;
 }
 
-export function loadSyncConfig(configPath: string): SyncConfig {
+export interface LoadSyncConfigOptions {
+  /**
+   * Require every target to define `schedule`. Default: true.
+   * One-shot runs triggered externally (CLI, IDE, CI) pass false.
+   */
+  requireSchedule?: boolean;
+}
+
+export function loadSyncConfig(
+  configPath: string,
+  options: LoadSyncConfigOptions = {},
+): SyncConfig {
   const resolved = resolve(configPath);
   if (!existsSync(resolved)) {
     throw new Error(`Sync config not found: ${configPath}`);
@@ -144,7 +158,7 @@ export function loadSyncConfig(configPath: string): SyncConfig {
     throw new Error('Sync config must contain a non-empty "syncs" array');
   }
 
-  validateSyncTargets(config.syncs);
+  validateSyncTargets(config.syncs, options.requireSchedule ?? true);
 
   return config;
 }
@@ -155,7 +169,30 @@ function requireString(obj: Record<string, unknown>, field: string, context: str
   }
 }
 
-function validateSyncTargets(syncs: unknown[]): void {
+function validateTimezone(timezone: string, ctx: string): void {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: timezone });
+  } catch (err) {
+    throw new Error(
+      `${ctx}.timezone is invalid: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
+function validateSchedule(schedule: string, timezone: string, ctx: string): void {
+  try {
+    const probe = new Cron(schedule, { timezone });
+    // Timezone problems only surface when a run time is computed
+    probe.nextRun();
+    probe.stop();
+  } catch (err) {
+    throw new Error(
+      `${ctx}.schedule is invalid: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
+function validateSyncTargets(syncs: unknown[], requireSchedule: boolean): void {
   const names = new Set<string>();
   for (let i = 0; i < syncs.length; i++) {
     const t = syncs[i];
@@ -164,24 +201,20 @@ function validateSyncTargets(syncs: unknown[]): void {
     const target = t as Record<string, unknown>;
 
     requireString(target, 'name', ctx);
-    requireString(target, 'schedule', ctx);
+    if (requireSchedule || target.schedule !== undefined) {
+      requireString(target, 'schedule', ctx);
+    }
     if (
       target.timezone !== undefined
       && (typeof target.timezone !== 'string' || target.timezone.length === 0)
     ) {
       throw new Error(`${ctx}.timezone must be a non-empty IANA timezone name`);
     }
-    try {
-      const probe = new Cron(target.schedule as string, {
-        timezone: (target.timezone as string | undefined) ?? 'UTC',
-      });
-      // Timezone problems only surface when a run time is computed
-      probe.nextRun();
-      probe.stop();
-    } catch (err) {
-      throw new Error(
-        `${ctx}.schedule is invalid: ${err instanceof Error ? err.message : String(err)}`,
-      );
+    const timezone = (target.timezone as string | undefined) ?? 'UTC';
+    if (target.schedule !== undefined) {
+      validateSchedule(target.schedule as string, timezone, ctx);
+    } else {
+      validateTimezone(timezone, ctx);
     }
 
     const name = target.name as string;

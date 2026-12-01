@@ -36,9 +36,14 @@ export class SyncScheduler {
 
     for (const target of this.targets) {
       const log = this.logger.child(`sync:${target.name}`);
+      const { schedule } = target;
+      if (schedule === undefined) {
+        log.error('Missing schedule; target will only run on demand');
+        continue;
+      }
       try {
         const job: Cron = new Cron(
-          target.schedule,
+          schedule,
           {
             timezone: target.timezone ?? 'UTC',
             protect: true,
@@ -59,7 +64,7 @@ export class SyncScheduler {
         this.jobs.set(target.name, job);
         this.logNextRun(target.name, job);
       } catch (err) {
-        log.error(`Invalid schedule "${target.schedule}"`, { err });
+        log.error(`Invalid schedule "${schedule}"`, { err });
       }
     }
 
