@@ -164,6 +164,30 @@ describe('SyncScheduler', () => {
     scheduler.stop();
   });
 
+  it('logs and skips a target without a schedule', async () => {
+    const { logger, records } = captureLogger();
+    const scheduler = new SyncScheduler(
+      [makeTarget({ name: 'manual', schedule: undefined }), makeTarget({ name: 'good' })],
+      logger,
+    );
+    expect(() => scheduler.start()).not.toThrow();
+
+    expect(records).toContainEqual(
+      expect.objectContaining({
+        level: 'error',
+        scope: 'sync:manual',
+        msg: 'Missing schedule; target will only run on demand',
+      }),
+    );
+    expect(records).toContainEqual(
+      expect.objectContaining({ msg: 'Scheduler started', targets: ['good'] }),
+    );
+    scheduler.stop();
+
+    await scheduler.runByName('manual');
+    expect(runSync).toHaveBeenCalledWith(expect.objectContaining({ name: 'manual' }), logger);
+  });
+
   it('does not fire after stop()', async () => {
     const { logger } = captureLogger();
     const scheduler = new SyncScheduler([makeTarget({ schedule: '30 12 * * *' })], logger);

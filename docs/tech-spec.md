@@ -73,6 +73,7 @@ This document specifies the technical architecture and implementation details fo
 ├─────────────────────────────────────────────────────────────┤
 │  Sync Modules                                               │
 │    ├── sync-config.ts  → Load & validate sync.json          │
+│    ├── env-file.ts     → Load dotenv file for CLI sync      │
 │    ├── github-client.ts→ Git Data API (single commit)       │
 │    ├── syncer.ts       → Orchestrate one sync cycle         │
 │    └── scheduler.ts    → In-process cron scheduler          │
@@ -432,7 +433,7 @@ class ValidationError extends Snap2DBMLError {
 ```typescript
 interface SyncTarget {
   name: string;                    // Unique identifier for this target
-  schedule: string;                // 5-field cron expression, e.g. "0 0 * * 1-5"
+  schedule?: string;               // 5-field cron expression; required by the service, optional for one-shot CLI runs
   timezone?: string;               // Cron and timestamp IANA timezone; default: UTC
   directus: {
     snapshotUrl: string;           // Directus snapshot export URL
@@ -461,7 +462,9 @@ interface SyncTarget {
 }
 ```
 
-`loadSyncConfig(path)` loads the JSON file, substitutes `${ENV_VAR}` placeholders from `process.env`, and validates all required fields plus name uniqueness. `timezone` controls cron evaluation and timestamps in generated artifact filenames, the matching commit message, and Telegram's `{{time}}` placeholder. It accepts an IANA timezone name, defaults to `UTC`, and is validated at load time. Telegram configuration is optional; when present, its credentials, notification mode, and message templates are validated. Each optional template supports `{{name}}` and `{{time}}`; `{{error}}` contains the sanitized, bounded error reason for failures. Missing templates preserve the built-in messages that predate template configuration.
+`loadSyncConfig(path, { requireSchedule })` loads the JSON file, substitutes `${ENV_VAR}` placeholders from `process.env`, and validates all required fields plus name uniqueness. `requireSchedule` defaults to `true`; the HTTP service passes `true` explicitly, while the one-shot `snap2dbml sync` command passes `false` because an external trigger (IDE automation, CI, system cron) decides when it runs. A provided `schedule` is always validated, and a target without one still has its `timezone` validated through `Intl.DateTimeFormat`. `SyncScheduler.start()` logs and skips any target without a schedule; such targets remain runnable through `runAll()` and `runByName()`.
+
+`loadEnvFile(path)` (`src/env-file.ts`, exported from the sync entry point) backs the CLI `--dotenv` option. It parses a dotenv-style file (`KEY=value`, optional `export ` prefix, `#` comments, single- or double-quoted values) with no dependencies and works on Node 18. Variables already present in `process.env` take precedence. Parse errors name the file and line but never the value. The option is not called `--env-file` because Node intercepts that flag anywhere in the command line, including after the script path. `timezone` controls cron evaluation and timestamps in generated artifact filenames, the matching commit message, and Telegram's `{{time}}` placeholder. It accepts an IANA timezone name, defaults to `UTC`, and is validated at load time. Telegram configuration is optional; when present, its credentials, notification mode, and message templates are validated. Each optional template supports `{{name}}` and `{{time}}`; `{{error}}` contains the sanitized, bounded error reason for failures. Missing templates preserve the built-in messages that predate template configuration.
 
 #### GitHub Client (`src/github-client.ts`)
 
@@ -649,6 +652,7 @@ Subcommand: sync
   Options:
     --config <file>         Path to sync config JSON (default: "sync.json")
     --name <name>           Run only the named sync target (runs all if omitted)
+    --dotenv <file>         Load ${VAR} values from a dotenv file (existing env vars win)
 
   Exit Codes:
     0   All targets succeeded
@@ -821,6 +825,7 @@ snap2dbml/
 │   ├── server.ts          ← HTTP server entry point
 │   ├── sync.ts            ← sync barrel entry point
 │   ├── sync-config.ts     ← sync.json types & loader
+│   ├── env-file.ts        ← dependency-free dotenv loader for `sync --dotenv`
 │   ├── github-client.ts   ← GitHub Git Data API client
 │   ├── syncer.ts          ← single sync cycle orchestrator
 │   ├── scheduler.ts       ← in-process cron scheduler

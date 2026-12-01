@@ -11,7 +11,7 @@ import {
   FileTooLargeError,
   ValidationError,
 } from '../dist/index.js';
-import { createLogger, loadSyncConfig, SyncScheduler } from '../dist/sync.js';
+import { createLogger, loadEnvFile, loadSyncConfig, SyncScheduler } from '../dist/sync.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(resolve(__dirname, '..', 'package.json'), 'utf-8'));
@@ -195,10 +195,16 @@ program
   .description('Fetch Directus snapshots and push to GitHub in a single commit')
   .option('--config <file>', 'Path to sync config JSON', 'sync.json')
   .option('--name <name>', 'Run only the named sync target (runs all if omitted)')
+  .option('--dotenv <file>', 'Load ${VAR} values from a dotenv file (existing environment variables win)')
   .action(async (opts) => {
     let config;
     try {
-      config = loadSyncConfig(opts.config);
+      // Named --dotenv because Node intercepts --env-file anywhere in argv
+      if (opts.dotenv) {
+        loadEnvFile(opts.dotenv);
+      }
+      // One-shot runs are triggered externally, so a cron schedule is optional
+      config = loadSyncConfig(opts.config, { requireSchedule: false });
     } catch (err) {
       process.stderr.write(`snap2dbml sync: ${err instanceof Error ? err.message : err}\n`);
       process.exit(1);

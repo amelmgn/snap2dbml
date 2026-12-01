@@ -21,7 +21,7 @@ Read `README.md` for user-facing behavior and `docs/tech-spec.md` for the archit
 - `src/types.ts`, `src/errors.ts`, and `src/constants.ts` define shared public contracts.
 - `src/version.ts` exposes `LIBRARY_VERSION`, read from `package.json`.
 - `src/server.ts` implements the HTTP API and service lifecycle.
-- `src/sync.ts`, `src/sync-config.ts`, `src/github-client.ts`, `src/syncer.ts`, and `src/scheduler.ts` implement automated sync.
+- `src/sync.ts`, `src/sync-config.ts`, `src/env-file.ts`, `src/github-client.ts`, `src/syncer.ts`, and `src/scheduler.ts` implement automated sync.
 - `src/logger.ts` provides the zero-dependency structured logger.
 - `src/status.ts` provides the in-memory `StatusRegistry` behind `GET /status`.
 - `tests/unit/`, `tests/integration/`, and `tests/fuzz/` contain Vitest suites.

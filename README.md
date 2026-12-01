@@ -149,7 +149,14 @@ snap2dbml sync --config sync.json
 
 # Run one target
 snap2dbml sync --config sync.json --name my-project
+
+# Load ${VAR} values from a dotenv file
+snap2dbml sync --config sync.json --dotenv .env
 ```
+
+`schedule` is optional for `snap2dbml sync`, so a configuration used only for one-shot runs triggered by an IDE automation, CI job, or system cron can omit it. The HTTP service still requires `schedule` on every target because it runs the built-in scheduler. A provided `schedule` and any `timezone` are validated in both modes.
+
+`--dotenv <file>` reads `KEY=value` lines (optional `export ` prefix, `#` comments, single- or double-quoted values) before the configuration is loaded. Variables already set in the environment take precedence over the file. The option is named `--dotenv` because Node reserves `--env-file` anywhere on its command line. The command exits with `0` when every selected target succeeds and `1` when the configuration is invalid or any target fails.
 
 Each successful sync commit contains:
 

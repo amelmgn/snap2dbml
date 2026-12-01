@@ -232,6 +232,70 @@ describe('CLI', () => {
     });
   });
 
+  describe('sync', () => {
+    const syncDir = resolve(tempRoot, 'sync');
+    mkdirSync(syncDir, { recursive: true });
+    const configPath = resolve(syncDir, 'sync.json');
+    const envPath = resolve(syncDir, '.env');
+
+    // No schedule: one-shot runs are triggered externally (IDE, CI, cron)
+    writeFileSync(configPath, JSON.stringify({
+      syncs: [{
+        name: 'manual',
+        directus: {
+          snapshotUrl: 'https://cms.example.com/schema/snapshot',
+          bearerToken: '${SNAP2DBML_TEST_DIRECTUS_TOKEN}',
+        },
+        github: {
+          repository: 'owner/repo',
+          token: '${SNAP2DBML_TEST_GITHUB_TOKEN}',
+          snapshotPath: 'snapshot.json',
+          schemaDir: 'schema',
+        },
+      }],
+    }), 'utf-8');
+    writeFileSync(
+      envPath,
+      'SNAP2DBML_TEST_DIRECTUS_TOKEN=directus-secret\nSNAP2DBML_TEST_GITHUB_TOKEN="github-secret"\n',
+      'utf-8',
+    );
+
+    const cleanEnv = {
+      SNAP2DBML_TEST_DIRECTUS_TOKEN: undefined,
+      SNAP2DBML_TEST_GITHUB_TOKEN: undefined,
+    };
+
+    it('fails with exit code 1 when a referenced variable is not set', () => {
+      const result = run(['sync', '--config', configPath, '--name', 'missing'], undefined, cleanEnv);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain(
+        'Environment variable "SNAP2DBML_TEST_DIRECTUS_TOKEN" is not set',
+      );
+    });
+
+    it('loads variables from --dotenv and accepts a target without schedule', () => {
+      // An unknown --name fails after the config loads, without any network access
+      const result = run(
+        ['sync', '--config', configPath, '--dotenv', envPath, '--name', 'missing'],
+        undefined,
+        cleanEnv,
+      );
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain('No sync target "missing". Available: manual');
+      expect(result.stderr).not.toContain('secret');
+    });
+
+    it('reports a missing env file', () => {
+      const result = run(
+        ['sync', '--config', configPath, '--dotenv', resolve(syncDir, 'nope.env')],
+        undefined,
+        cleanEnv,
+      );
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain('Env file not found');
+    });
+  });
+
   describe('clean output management', () => {
     it('should clean only managed timestamped outputs in the configured output folder', () => {
       writeSettings({ cleanOutput: true, generateMarkdown: true });

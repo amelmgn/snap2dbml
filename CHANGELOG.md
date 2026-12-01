@@ -1,3 +1,13 @@
+## 3.1.0 [2026-12-01]
+
+Made `snap2dbml sync` usable as a standalone one-shot tool driven by an external trigger such as an IDE automation, a CI job, or system cron, so scheduled syncs no longer depend on a long-running server. The command already ran every target once and exited non-zero on failure; two pieces of server-oriented friction remained.
+
+Made `schedule` optional for one-shot runs. `loadSyncConfig` accepts a new `requireSchedule` option that defaults to `true`, so the HTTP service and existing library callers keep rejecting targets without a schedule. The CLI passes `false`, since the external trigger decides when it runs. A provided schedule is still validated, and a target without one still has its `timezone` validated because the timezone also names generated files and the commit message. `SyncScheduler.start()` now logs and skips a target without a schedule instead of failing on it.
+
+Added `snap2dbml sync --dotenv <file>` to load `${VAR}` values for `sync.json` from a dotenv file. Previously the variables had to come from the process environment, which Docker Compose supplied on the server but nothing supplied for local runs. The dependency-free loader in `src/env-file.ts` supports `export` prefixes, comments, and single- or double-quoted values, works on Node 18, and lets existing environment variables win. Parse errors name the line but never the value. The option is not called `--env-file` because Node intercepts that flag anywhere on its command line, including after the script path, and exits before the CLI starts.
+
+Updated files: `package.json`, `package-lock.json`, `bin/snap2dbml.js`, `src/env-file.ts`, `src/sync-config.ts`, `src/scheduler.ts`, `src/server.ts`, `src/sync.ts`, `README.md`, `docs/tech-spec.md`, `CLAUDE.md`, `AGENTS.md`, `tests/unit/env-file.test.ts`, `tests/unit/sync-config.test.ts`, `tests/unit/scheduler.test.ts`, `tests/integration/cli.test.ts`.
+
 ## 3.0.0 [2026-07-31]
 
 Expanded the existing per-target `timezone` setting to control cron evaluation, generated DBML/Markdown filenames, matching GitHub commit messages, and Telegram's `{{time}}` placeholder. The setting accepts a validated IANA timezone. Its default changed from server-local time for cron to `UTC` for every sync timestamp and schedule; deployments that relied on the host timezone must now set `timezone` explicitly.
